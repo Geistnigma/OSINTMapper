@@ -867,6 +867,8 @@ export default {
   'entites.type.wallet_bnb.desc': 'Wallet BNB',
   'entites.type.wallet_xmr': 'Monero',
   'entites.type.wallet_xmr.desc': 'Wallet XMR',
+  'entites.type.wallet_xno': 'Nano',
+  'entites.type.wallet_xno.desc': 'Wallet XNO',
   'entites.type.wallet_usdt': 'Stablecoin',
   'entites.type.wallet_usdt.desc': 'USDT / USDC',
   'entites.type.wallet_other': 'Autre crypto',

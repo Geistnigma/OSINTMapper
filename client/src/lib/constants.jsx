@@ -94,6 +94,7 @@ export const CATEGORIES = [
     { id: "wallet_sol", label: "Solana", desc: "Wallet SOL", color: "#9945FF" },
     { id: "wallet_bnb", label: "BNB Chain", desc: "Wallet BNB", color: "#F3BA2F" },
     { id: "wallet_xmr", label: "Monero", desc: "Wallet XMR", color: "#FF6600" },
+    { id: "wallet_xno", label: "Nano", desc: "Wallet XNO", color: "#209CE9" },
     { id: "wallet_usdt", label: "Stablecoin", desc: "USDT / USDC", color: "#26A17B" },
     { id: "wallet_other", label: "Autre crypto", desc: "Non listé", color: "#94a3b8" },
   ]},
