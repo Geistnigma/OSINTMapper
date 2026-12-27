@@ -36,6 +36,8 @@ const EXPECTED_MIGRATIONS = [
   '20260720133635_runtime_plugins',
   '20260720200649_case_snapshots',
   '20260721145502_case_settings',
+  '20260811165013_protect_bootstrap_admin',
+  '20261227164921_add_reports',
 ];
 
 const prisma = new PrismaClient();

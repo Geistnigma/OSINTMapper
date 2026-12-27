@@ -84,7 +84,7 @@ EOF
     ok "server/.env créé (secret aléatoire, NODE_ENV=development)"
   fi
 
-  mkdir -p server/data/cases server/data/uploads server/data/snapshots server/data/plugins server/data/yjs
+  mkdir -p server/data/cases server/data/uploads server/data/snapshots server/data/plugins server/data/yjs server/data/reports
 
   # Le moteur Prisma n'est pas généré par `npm ci` : aucun hook postinstall.
   if [ ! -d node_modules/.prisma/client ]; then

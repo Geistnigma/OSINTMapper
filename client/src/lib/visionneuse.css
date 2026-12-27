@@ -1,0 +1,33 @@
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;height:100dvh;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+header>div{flex:1 1 220px;min-width:0}
+h1{margin:0;font-size:16px;overflow-wrap:anywhere}
+h2{margin:0;font-size:16px;overflow-wrap:anywhere}
+h3{margin:18px 0 6px;font-size:12px;color:var(--textSecondary)}
+.sec{font-size:12px;color:var(--textSecondary)}
+input,button{font:inherit;color:var(--text);background:var(--surfaceAlt);border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+input{width:220px;max-width:100%}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+main{flex:1;display:flex;min-height:0}
+#graphe{flex:1;min-width:0;background:var(--canvasBg);touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+#graphe.pris{cursor:grabbing}
+aside{width:360px;overflow-y:auto;padding:16px;background:var(--surface);border-left:1px solid var(--border)}
+.texte{white-space:pre-wrap;overflow-wrap:anywhere}
+.ligne{display:flex;align-items:baseline;gap:8px;width:100%;margin:0 0 4px;text-align:left}
+.ligne>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+.ligne>.sec{flex-shrink:0}
+.point{width:9px;height:9px;border-radius:3px;flex-shrink:0}
+.photo{display:block;max-width:100%;max-height:320px;margin:12px 0;border-radius:8px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
+dt{color:var(--textSecondary)}
+dd{margin:0;overflow-wrap:anywhere}
+.bloc{margin-bottom:10px;font-size:13px}
+.noeud,.lien{cursor:pointer}
+.noeud.actif>.cadre{stroke:var(--accent);stroke-width:3}
+.lien.actif>.trait{stroke-width:3.4}
+.efface{opacity:.2}
+[hidden]{display:none!important}
+@media(max-width:760px){main{flex-direction:column}aside{width:auto;height:45%;border-left:0;border-top:1px solid var(--border)}}

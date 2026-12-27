@@ -59,12 +59,25 @@ export function messageErreur(data) {
 }
 
 /**
- * Télécharge un fichier binaire d'une route authentifiée.
- *
- * `api()` ne convient pas : il appelle `res.json()` sur toute réponse. On
- * récupère donc le corps en blob avant de le remettre au navigateur.
+ * Dépose un fichier en multipart. `api()` ne convient pas : il impose un
+ * `Content-Type` JSON, alors que le navigateur doit poser lui-même la frontière.
  */
-export async function apiDownload(path, fallbackName = 'export') {
+export async function apiUpload(path, blob, nom) {
+  const corps = new FormData();
+  corps.append('file', blob, nom);
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', body: corps, credentials: 'include' });
+  // Un proxy qui refuse le fichier (413) répond en HTML, pas en JSON.
+  const data = await res.json().catch(() => (res.status === 413 ? { code: 'report_too_large', params: { mo: 50 } } : null));
+  if (!res.ok) throw new Error(messageErreur(data));
+  return data;
+}
+
+/**
+ * Réponse binaire d'une route authentifiée ; lève l'erreur du serveur sinon.
+ *
+ * `api()` ne convient pas : il appelle `res.json()` sur toute réponse.
+ */
+export async function apiFichier(path) {
   const res = await fetch(`${BASE}${path}`, { credentials: 'include' });
 
   if (!res.ok) {
@@ -73,7 +86,12 @@ export async function apiDownload(path, fallbackName = 'export') {
     try { msg = messageErreur(await res.json()); } catch { /* corps non JSON */ }
     throw new Error(msg);
   }
+  return res;
+}
 
+/** Télécharge un fichier binaire : le corps passe par un blob remis au navigateur. */
+export async function apiDownload(path, fallbackName = 'export') {
+  const res = await apiFichier(path);
   const nom = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || fallbackName;
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

@@ -201,6 +201,19 @@ export function getStrengthFromConfidence(conf) {
   return LINK_STRENGTHS[3];
 }
 
+/** Ordre et libellés des statuts dans les menus (STATUS_DOT porte icône et couleur). */
+// Ordre des statuts. Le libellé vient du dictionnaire (`statut.<id>`) :
+// le garder ici en dur imposerait de le traduire deux fois.
+export const STATUS_ORDER = ["confirmed", "unverified", "denied", "archived"];
+
+// `tone` : jeton du thème, résolu au rendu (cf. LINK_STRENGTHS).
+export const STATUS_DOT = {
+  confirmed: { icon: "✓", tone: "success" },
+  unverified: { icon: "?", tone: "warning" },
+  denied: { icon: "✕", tone: "danger" },
+  archived: { icon: "◼", tone: "textMuted" },
+};
+
 // STICKERS
 const STICKERS = [
   { id: "thumbsup", emoji: "👍", label: "Validé" },

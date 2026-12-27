@@ -114,6 +114,7 @@ export default function Graph() {
       userName={user?.displayName || user?.username || 'User'}
       userRole={user?.role || 'ANALYST'}
       onQuit={() => navigate('/dashboard')}
+      onReports={(etat) => navigate(`/case/${caseId}/reports`, { state: { ...etat, retour: `/case/${caseId}` } })}
       // Session SOLO, explicitement. La prop était simplement absente, ce qui
       // donnait le même résultat par accident - mais illisible : rien ne
       // distinguait « pas de collaboration ici » d'un oubli. Or c'est ce

@@ -30,7 +30,7 @@ export const CODES = {
 };
 
 /** Sous-dossiers créés par l'installation, tolérés dans un dossier « non vide ». */
-export const SOUS_DOSSIERS = ['cases', 'uploads', 'snapshots', 'plugins', 'yjs'];
+export const SOUS_DOSSIERS = ['cases', 'uploads', 'snapshots', 'plugins', 'yjs', 'reports'];
 
 /**
  * @param {string} entree chemin saisi par l'utilisateur (`~` accepté)

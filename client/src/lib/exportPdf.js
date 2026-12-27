@@ -1,8 +1,9 @@
 import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 import { getLocale } from "../i18n";
 import { getStrengthFromConfidence } from './constants.jsx';
 import { traduireConstantes } from './constantesTraduites.js';
+import { capturerGraphe } from './exportPng.js';
+import { SECTIONS, filtrerGraphe } from './rapport.js';
 
 /**
  * Rapport PDF d'une enquête.
@@ -20,14 +21,30 @@ import { traduireConstantes } from './constantesTraduites.js';
  * @param {object}      p.caseInfo   titre et description de l'enquête
  * @param {HTMLElement} p.canvasEl   conteneur du graphe, pour la capture d'écran
  * @param {object}      p.theme      palette courante (jetons de couleur)
- */
-/**
+ * @param {string}      p.titre      titre du rapport (défaut : celui de l'enquête)
+ * @param {object|null} p.config     sections, présentation, filtres et notes (voir rapport.js) ;
+ *                                   `null` produit le rapport complet
+ * @param {Map}         p.photos     photos incorporables par URL (voir photos.js)
+ * @returns {Promise<Blob>} le PDF ; l'appelant l'affiche, le télécharge ou l'archive
+ *
  * @param tr fonction de traduction, fournie par l'appelant : ce module n'est
  *           pas un composant et ne peut pas lire le contexte React. Le repli
  *           rend la clé, visible donc corrigeable.
  */
-export async function exporterPdf({ entities = [], links = [], stickers = [], timeline = [], caseInfo = {}, canvasEl = null, theme = {}, tr = (k) => k }) {
+export async function exporterPdf({
+  entities: toutesEntites = [], links: tousLiens = [], stickers = [], timeline = [],
+  caseInfo = {}, canvasEl = null, theme = {}, tr = (k) => k, titre = '', config = null,
+  photos = new Map(),
+}) {
   const t = theme;
+  const { entities, links } = filtrerGraphe(toutesEntites, tousLiens, config?.filters);
+  const inclure = (section) => !config || config.sections?.[section] === true;
+  const notes = (config?.analystNotes || '').trim();
+  const compact = config?.layout === 'compact';
+  // Longueurs imprimées dans le tableau de synthèse. Les fiches omises en mode
+  // compact en dépendent : on n'omet que ce que ce tableau montre en entier.
+  const COL_LABEL = 28, COL_DESC = 35;
+  const titreRapport = titre || caseInfo.title || '';
   // Le catalogue est de la donnée en français : sans cette vue traduite, un
   // rapport exporté depuis l'interface anglaise ou allemande affichait encore
   // « Téléphone » et « Propriétaire de » dans ses tableaux.
@@ -62,8 +79,11 @@ export async function exporterPdf({ entities = [], links = [], stickers = [], ti
    * de suspension et le symbole euro - dont le pied de page de cet export même
    * fait usage.
    */
-  const WINANSI_EXTRA = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•--˜™š›œžŸ';
-  const HORS_WINANSI = new RegExp(`[^\\n\\x20-\\xFF${WINANSI_EXTRA}]`, 'g');
+  // En échappements \u, et en littéral : les caractères bruts avaient été
+  // altérés (tirets demi-cadratin et cadratin devenus « -- »), ce qui formait un
+  // intervalle décroissant et faisait lever « Range out of order in character
+  // class » à chaque export.
+  const HORS_WINANSI = /[^\n\x20-\xFF\u20AC\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]/g;
   const sansHorsLatin1 = (v) => typeof v === 'string'
     ? v.replace(HORS_WINANSI, '').replace(/[^\S\n]{2,}/g, ' ').trim()
     : v;
@@ -74,46 +94,74 @@ export async function exporterPdf({ entities = [], links = [], stickers = [], ti
   // mesurer une chaîne qui ne sera pas celle imprimée fausse les retours.
   const wrapText=(text,maxW,fontSize)=>{pdf.setFontSize(fontSize);return pdf.splitTextToSize(sansHorsLatin1(text||""),maxW);};
   // Footer on every page
-  const addFooter=(pageNum)=>{pdf.setFontSize(7);muted();pdf.text(`OSINTMapper v0.1 - ${caseInfo.title||"Export"} - ${fmtD(now)}`,M,H-8);pdf.text(`${pageNum}`,W-M,H-8,{align:"right"});};
+  const addFooter=(pageNum)=>{pdf.setFontSize(7);muted();pdf.text(`OSINTMapper v0.1 - ${titreRapport||"Export"} - ${fmtD(now)}`,M,H-8);pdf.text(`${pageNum}`,W-M,H-8,{align:"right"});};
 
-  // ═══ PAGE 1: COVER + GRAPH CAPTURE ═══
-  // Background
-  pdf.setFillColor(13,17,23);pdf.rect(0,0,W,H,"F");
+  // Le document naît avec une page vierge : la première section l'occupe au
+  // lieu d'en ajouter une, quelles que soient les sections retenues.
+  let pageVierge=true;
+  const nouvellePage=()=>{if(pageVierge){pageVierge=false;y=M;}else addPage();};
+  // Sections à la suite : une nouvelle page seulement s'il reste moins de `min` mm.
+  const nouvelleSection=(min)=>{if(y+8+min>H-M)nouvellePage();else y+=8;};
+  const libelleStatut=(st)=>({confirmed:tr("pdf.confirme"),unverified:tr("pdf.aVerifier"),denied:tr("pdf.infirme"),archived:tr("pdf.archive")}[st]||st);
+  const pageCourante=()=>pdf.getCurrentPageInfo().pageNumber;
+  const bandeau=(texte)=>{pdf.setFillColor(88,166,255);pdf.rect(M,y,CW,8,"F");pdf.setFont(undefined,"bold");pdf.setFontSize(12);pdf.setTextColor(255,255,255);pdf.text(texte,M+3,y+6);y+=14;pdf.setFont(undefined,"normal");};
+  // Sections effectivement générées, avec leur page : alimente le sommaire.
+  const sommaire=[];
+  const inscrire=(cle)=>sommaire.push({cle,page:pageCourante(),haut:y});
+  const cleSection=(id)=>SECTIONS.find(([s])=>s===id)[1];
 
-  // Title block
-  pdf.setFontSize(28);pdf.setTextColor(88,166,255);
-  pdf.text("OSINT",W/2-25,40);pdf.setTextColor(226,228,237);pdf.text("Mapper",W/2+8,40);
-  pdf.setFontSize(10);pdf.setTextColor(120,130,150);
-  pdf.text(tr("pdf.titre"),W/2,50,{align:"center"});
+  let capture=null;
+  if(inclure("graphCapture")&&canvasEl){
+    try{capture=await capturerGraphe(canvasEl,1.5);}catch(e){console.warn("Graph capture failed:",e);}
+  }
+  // Tient dans le cadre SANS déformer : la hauteur était plafonnée seule, un
+  // graphe vertical sortait écrasé.
+  const poserCapture=(haut,hauteurMax)=>{
+    const f=Math.min(CW/capture.width,hauteurMax/capture.height);
+    const w=capture.width*f,h=capture.height*f;
+    pdf.addImage(capture.toDataURL("image/jpeg",0.85),"JPEG",(W-w)/2,haut,w,h);
+    inscrire(cleSection("graphCapture"));
+  };
 
-  // Case info
-  pdf.setFontSize(18);pdf.setTextColor(226,228,237);
-  pdf.text(caseInfo.title||"Sans titre",W/2,70,{align:"center"});
-  if(caseInfo.description){pdf.setFontSize(10);pdf.setTextColor(140,150,168);const descLines=wrapText(caseInfo.description,CW,10);pdf.text(descLines,W/2,80,{align:"center"});}
-  
-  pdf.setFontSize(9);pdf.setTextColor(100,110,130);
-  pdf.text(`Date: ${fmtD(now)}`,W/2,95,{align:"center"});
-  pdf.text(`${entities.length} entites  |  ${links.length} liens  |  ${stickers.length} stickers`,W/2,101,{align:"center"});
+  // ═══ PAGE DE GARDE ═══
+  if(inclure("cover")){
+    nouvellePage();
+    pdf.setFillColor(13,17,23);pdf.rect(0,0,W,H,"F");
+    pdf.setFontSize(28);pdf.setTextColor(88,166,255);
+    pdf.text("OSINT",W/2-1,40,{align:"right"});pdf.setTextColor(226,228,237);pdf.text("Mapper",W/2,40);
+    pdf.setFontSize(10);pdf.setTextColor(120,130,150);
+    pdf.text(tr("pdf.titre"),W/2,50,{align:"center"});
 
-  // Graph capture
-  try{
-    const svgEl=canvasEl?.querySelector("svg");
-    if(svgEl){
-      const canvas=await html2canvas(canvasEl,{backgroundColor:"#0d1117",scale:1.5,useCORS:true,logging:false});
-      const imgData=canvas.toDataURL("image/jpeg",0.85);
-      const imgW=CW, imgH=Math.min((canvas.height/canvas.width)*imgW, 150);
-      pdf.addImage(imgData,"JPEG",M,110,imgW,imgH);
-    }
-  }catch(e){console.warn("Graph capture failed:",e);}
+    // Titres et description sont libres : tout s'empile à partir de leur
+    // hauteur réelle, au lieu de positions fixes qui se chevauchaient.
+    y=68;
+    const centrer=(texte,taille,pas,max)=>{const l=wrapText(texte,CW,taille).slice(0,max);pdf.text(l,W/2,y,{align:"center"});y+=l.length*pas;};
+    pdf.setTextColor(226,228,237);centrer(titreRapport||"Sans titre",18,8,3);
+    if(caseInfo.title&&caseInfo.title!==titreRapport){pdf.setTextColor(140,150,168);centrer(caseInfo.title,11,6,2);}
+    if(caseInfo.description){y+=2;pdf.setTextColor(140,150,168);centrer(caseInfo.description,10,4.5,8);}
+    y+=4;
+    pdf.setFontSize(9);pdf.setTextColor(100,110,130);
+    pdf.text(`Date: ${fmtD(now)}`,W/2,y,{align:"center"});y+=6;
+    pdf.text(`${entities.length} entites  |  ${links.length} liens  |  ${stickers.length} stickers`,W/2,y,{align:"center"});y+=8;
+    inscrire(cleSection("cover"));
+    if(capture)poserCapture(y,H-20-y);
+  }else if(capture){
+    nouvellePage();
+    bandeau(tr(cleSection("graphCapture")).toUpperCase());
+    poserCapture(y,H-20-y);
+  }
 
-  addFooter(1);
-  let pageNum=1;
+  // ═══ SOMMAIRE ═══
+  // La page est réservée ici et remplie à la fin, une fois les numéros connus.
+  nouvellePage();
+  const pageSommaire=pageCourante();
+  // Une ligne par section au plus : la hauteur se connaît sans les numéros.
+  y+=14+9*(SECTIONS.filter(([id])=>inclure(id)).length+(notes?1:0));
 
-  // ═══ PAGE 2: RESUME GLOBAL ═══
-  addPage(); pageNum++;
-  // Header bar
-  pdf.setFillColor(88,166,255);pdf.rect(M,y,CW,8,"F");
-  pdf.setFontSize(12);pdf.setTextColor(255,255,255);pdf.text(tr("pdf.resumeGlobal"),M+3,y+6);y+=14;
+  // ═══ RESUME GLOBAL ═══
+  if(inclure("summary")){
+  nouvelleSection(60);inscrire(cleSection("summary"));
+  bandeau(tr("pdf.resumeGlobal"));
 
   // Stats par categorie
   const catStats={};
@@ -157,149 +205,167 @@ export async function exporterPdf({ entities = [], links = [], stickers = [], ti
   // Table header
   pdf.setFillColor(30,40,55);pdf.rect(M,y-4,CW,6,"F");
   pdf.setFontSize(7);pdf.setTextColor(200,210,230);pdf.setFont(undefined,"bold");
-  pdf.text(tr("pdf.colType"),M+2,y);pdf.text(tr("pdf.colLabel"),M+30,y);pdf.text(tr("pdf.colDescription"),M+85,y);pdf.text(tr("pdf.liens"),M+150,y);pdf.text(tr("pdf.colAuteur"),M+163,y);y+=4;
+  pdf.text(tr("pdf.colType"),M+2,y);pdf.text(tr("pdf.colLabel"),M+30,y);pdf.text(tr("pdf.colDescription"),M+80,y);pdf.text(tr("pdf.colStatut"),M+128,y);pdf.text(tr("pdf.liens"),M+148,y);pdf.text(tr("pdf.colAuteur"),M+163,y);y+=4;
 
   pdf.setFont(undefined,"normal");
   entities.forEach((ent,i)=>{
     checkPage(6);
-    if(i%2===0){pdf.setFillColor(22,27,34);pdf.rect(M,y-3.5,CW,5,"F");}
+    if(i%2===0){pdf.setFillColor(243,245,248);pdf.rect(M,y-3.5,CW,5,"F");}
     const cat=CATEGORIES.find(c=>c.id===ent.type);
     const info=ALL_ITEMS[ent.subtype]||{};
     const lc=links.filter(l=>l.from===ent.id||l.to===ent.id).length;
     pdf.setFontSize(7);
     muted();pdf.text((cat?.label||ent.type).slice(0,12),M+2,y);
-    black();pdf.text((ent.label||"-").slice(0,28),M+30,y);
-    muted();pdf.text((ent.description||info.desc||"-").slice(0,35),M+85,y);
+    black();pdf.text((ent.label||"-").slice(0,COL_LABEL),M+30,y);
+    muted();pdf.text((ent.description||info.desc||"-").slice(0,COL_DESC),M+80,y);
+    pdf.text(libelleStatut(ent.metadata?.status||"unverified"),M+128,y);
     black();pdf.text(String(lc),M+153,y);
     muted();pdf.text((ent.author||"-").slice(0,12),M+163,y);
     y+=5;
   });
-  addFooter(pageNum);
+  }
+
+  // ═══ NOTES DE L'ANALYSTE ═══
+  if(notes){
+    nouvelleSection(30);inscrire("rapports.notesAnalyste");
+    bandeau(tr("rapports.notesSection"));
+    wrapText(notes,CW-4,10).forEach(line=>{checkPage(5);pdf.setFontSize(10);black();pdf.text(line,M+2,y);y+=5;});
+  }
 
   // ═══ FICHES DETAILLEES PAR ENTITE ═══
-  entities.forEach(ent=>{
-    addPage();pageNum++;
+  // Les fiches s'enchaînent : une page par entité donnait 229 pages, presque
+  // vides, pour 216 entités. Chaque fiche est d'abord MESURÉE (une liste de
+  // lignes `{h, tracer}`) : on ne change de page que si elle ne tient pas.
+  const PHOTO_L=35, PHOTO_H=45, BAS=H-M;
+  const tronquer=(texte,largeur)=>{
+    let v=sansHorsLatin1(String(texte||""));
+    if(pdf.getTextWidth(v)<=largeur)return v;
+    while(v&&pdf.getTextWidth(v+"…")>largeur)v=v.slice(0,-1);
+    return v+"…";
+  };
+  const nomNoeud=(id)=>noms.get(id)||(id?.startsWith("postit_")?"Post-it":"?");
+  const noms=new Map(entities.map(e=>[e.id,e.label]));
+  const liensDe=new Map(entities.map(e=>[e.id,{entrants:[],sortants:[]}]));
+  links.forEach(l=>{liensDe.get(l.to)?.entrants.push(l);liensDe.get(l.from)?.sortants.push(l);});
+  const metaDe=(ent)=>Object.entries(ent.metadata||{}).filter(([k,v])=>v&&!["status","photo"].includes(k)&&!(Array.isArray(v)&&!v.length));
+
+  const composerFiche=(ent)=>{
+    const lignes=[];let ry=0;
+    const photo=ent.metadata?.photo?photos.get(ent.metadata.photo):null;
+    const f=photo?Math.min(PHOTO_L/photo.w,PHOTO_H/photo.h):0;
+    const basPhoto=photo?11+photo.h*f+2:0;
+    // Le texte contourne la photo, puis reprend toute la largeur dessous.
+    const largeur=()=>ry<basPhoto?CW-PHOTO_L-8:CW-4;
+    const ligne=(h,tracer)=>{const l=largeur();lignes.push({h,tracer:()=>tracer(l)});ry+=h;};
+    const espace=(h)=>ligne(h,()=>{});
+    const intertitre=(texte)=>ligne(4.5,()=>{pdf.setFontSize(8.5);pdf.setFont(undefined,"bold");black();pdf.text(texte,M+2,y);pdf.setFont(undefined,"normal");});
+    const paragraphe=(texte,taille,pas,ton)=>{
+      const ecrire=(l)=>ligne(pas,()=>{pdf.setFontSize(taille);gray(ton);pdf.text(l,M+2,y);});
+      pdf.setFont(undefined,"normal");
+      for(const p of String(texte).split("\n")){
+        let reste=sansHorsLatin1(p);
+        while(reste&&ry<basPhoto){
+          const l=wrapText(reste,largeur(),taille)[0];
+          ecrire(l);
+          const pos=reste.indexOf(l.trim());
+          reste=reste.slice(Math.max(0,pos)+Math.max(1,l.trim().length)).trimStart();
+        }
+        if(reste)wrapText(reste,largeur(),taille).forEach(ecrire);
+      }
+    };
+
+    // Bandeau
     const cat=CATEGORIES.find(c=>c.id===ent.type);
-    const info=ALL_ITEMS[ent.subtype]||{label:ent.label,desc:"",color:ent.color};
-    const eColor=ent.color||info.color||"#6366f1";
-    const inLinks=links.filter(l=>l.to===ent.id);
-    const outLinks=links.filter(l=>l.from===ent.id);
-
-    // Entity header bar
-    const [cr,cg,cb]=setC(eColor);pdf.setFillColor(cr,cg,cb);pdf.rect(M,y,CW,10,"F");
-    pdf.setFontSize(13);pdf.setTextColor(255,255,255);pdf.setFont(undefined,"bold");
-    pdf.text(`${ent.label}`,M+3,y+7);
-    pdf.setFontSize(8);pdf.text((cat?.label||ent.type)+" / "+(info.label||ent.subtype),M+CW-2,y+7,{align:"right"});
-    y+=14;
-
-    // Status + meta row
-    pdf.setFontSize(9);pdf.setFont(undefined,"normal");
+    const info=ALL_ITEMS[ent.subtype]||{};
+    ligne(12,()=>{
+      setF(ent.color||info.color||"#6366f1");pdf.rect(M,y-4,CW,8,"F");
+      pdf.setTextColor(255,255,255);
+      pdf.setFont(undefined,"normal");pdf.setFontSize(8);
+      const genre=(cat?.label||ent.type)+" / "+(info.label||ent.subtype);
+      pdf.text(genre,W-M-2,y+1.5,{align:"right"});
+      const place=CW-pdf.getTextWidth(sansHorsLatin1(genre))-10;
+      pdf.setFont(undefined,"bold");pdf.setFontSize(11);
+      pdf.text(tronquer(ent.label,place),M+3,y+1.5);
+      pdf.setFont(undefined,"normal");
+    });
     const st=ent.metadata?.status||"unverified";
-    const stLabel={confirmed:tr("pdf.confirme"),unverified:tr("pdf.aVerifier"),denied:tr("pdf.infirme"),archived:tr("pdf.archive")}[st]||st;
-    muted();pdf.text("Statut:",M,y);black();pdf.text(stLabel,M+20,y);
-    muted();pdf.text(tr("pdf.auteur"),M+55,y);black();pdf.text(ent.author||"-",M+75,y);
-    muted();pdf.text(tr("pdf.creeLe"),M+110,y);black();pdf.text(fmtD(ent.createdAt),M+130,y);
-    y+=7;
+    paragraphe([libelleStatut(st),ent.author,ent.createdAt&&fmtD(ent.createdAt)].filter(Boolean).join("  |  "),8,4.5,110);
+    if(ent.metadata?.photo&&!photo)paragraphe(tr("rapports.photoIndisponible"),8,4.5,140);
 
-    // Description
-    if(ent.description){
-      checkPage(12);
-      pdf.setFontSize(9);pdf.setFont(undefined,"bold");black();pdf.text(tr("pdf.description"),M,y);y+=5;
-      pdf.setFont(undefined,"normal");pdf.setFontSize(8.5);
-      const dl=wrapText(ent.description,CW-4,8.5);
-      dl.forEach(line=>{checkPage(4);gray(60);pdf.text(line,M+2,y);y+=4;});
-      y+=3;
+    if(ent.description){paragraphe(ent.description,8.5,4,60);espace(1.5);}
+    if(ent.notes){intertitre(tr("pdf.notes"));paragraphe(ent.notes,8.5,4,60);espace(1.5);}
+    const meta=metaDe(ent);
+    if(meta.length){
+      paragraphe(meta.map(([k,v])=>`${k} : ${Array.isArray(v)?v.join(", "):v}`).join("  |  "),8,4,60);
+      espace(1.5);
     }
 
-    // Notes
-    if(ent.notes){
-      checkPage(12);
-      pdf.setFontSize(9);pdf.setFont(undefined,"bold");black();pdf.text(tr("pdf.notes"),M,y);y+=5;
-      pdf.setFont(undefined,"normal");pdf.setFontSize(8.5);
-      const nl=wrapText(ent.notes,CW-4,8.5);
-      nl.forEach(line=>{checkPage(4);gray(60);pdf.text(line,M+2,y);y+=4;});
-      y+=3;
-    }
-
-    // Metadata
-    const meta=ent.metadata||{};
-    const metaEntries=Object.entries(meta).filter(([k,v])=>v&&!["status","photo"].includes(k));
-    if(metaEntries.length>0){
-      checkPage(10);
-      pdf.setFontSize(9);pdf.setFont(undefined,"bold");black();pdf.text(tr("pdf.metadonnees"),M,y);y+=5;
-      pdf.setFont(undefined,"normal");pdf.setFontSize(8);
-      metaEntries.forEach(([k,v])=>{
-        checkPage(5);
-        muted();pdf.text(k+":",M+2,y);black();pdf.text(String(v).slice(0,60),M+30,y);y+=4.5;
-      });
-      y+=3;
-    }
-
-    // Incoming links
-    if(inLinks.length>0){
-      checkPage(10);
-      pdf.setFontSize(9);pdf.setFont(undefined,"bold");black();
-      pdf.text(`Liens entrants (${inLinks.length})`,M,y);y+=5;
-      pdf.setFont(undefined,"normal");pdf.setFontSize(8);
-      inLinks.forEach(lk=>{
-        checkPage(5);
-        const fromEnt=entities.find(e=>e.id===lk.from);
-        const lt=LINK_TYPES.find(t=>t.id===lk.type)||LINK_TYPES[0];
+    const {entrants,sortants}=liensDe.get(ent.id);
+    if(compact&&inclure("linksTable")){
+      // Le tableau des liens les liste déjà : les répéter ici les ferait
+      // apparaître trois fois dans le rapport.
+      const n=entrants.length+sortants.length;
+      if(n)paragraphe(tr("rapports.liensAuTableau",{n}),8,4,110);
+    }else for(const [cle,liste] of [["pdf.liensEntrants",entrants],["pdf.liensSortants",sortants]]){
+      if(!liste.length)continue;
+      intertitre(`${tr(cle)} (${liste.length})`);
+      liste.forEach(lk=>ligne(4.2,(l)=>{
+        const type=LINK_TYPES.find(x=>x.id===lk.type)||LINK_TYPES[0];
         const conf=lk.confidence||0;
-        const confCol=t[getStrengthFromConfidence(conf).tone]; // mêmes paliers que le graphe
-        setF(confCol);pdf.rect(M+2,y-2.5,2,2,"F");
-        black();pdf.text(`${fromEnt?.label||"?"} → ${lt.label} → ${ent.label}`,M+6,y);
-        muted();pdf.text(`${conf}%`,M+CW-10,y);
-        if(lk.label){pdf.text(`(${lk.label})`,M+CW-30,y);}
-        y+=4.5;
-      });
-      y+=3;
+        setF(t[getStrengthFromConfidence(conf).tone]);pdf.rect(M+2,y-2.2,2,2,"F");
+        pdf.setFontSize(8);black();
+        pdf.text(tronquer(`${nomNoeud(lk.from)} ${type.label} ${nomNoeud(lk.to)}${lk.label?` (${lk.label})`:""}`,l-18),M+6,y);
+        muted();pdf.text(`${conf}%`,M+l,y,{align:"right"});
+      }));
+      espace(1.5);
     }
 
-    // Outgoing links
-    if(outLinks.length>0){
-      checkPage(10);
-      pdf.setFontSize(9);pdf.setFont(undefined,"bold");black();
-      pdf.text(`Liens sortants (${outLinks.length})`,M,y);y+=5;
-      pdf.setFont(undefined,"normal");pdf.setFontSize(8);
-      outLinks.forEach(lk=>{
-        checkPage(5);
-        const toEnt=entities.find(e=>e.id===lk.to);
-        const lt=LINK_TYPES.find(t=>t.id===lk.type)||LINK_TYPES[0];
-        const conf=lk.confidence||0;
-        const confCol=t[getStrengthFromConfidence(conf).tone]; // mêmes paliers que le graphe
-        setF(confCol);pdf.rect(M+2,y-2.5,2,2,"F");
-        black();pdf.text(`${ent.label} → ${lt.label} → ${toEnt?.label||"?"}`,M+6,y);
-        muted();pdf.text(`${conf}%`,M+CW-10,y);
-        y+=4.5;
-      });
-      y+=3;
-    }
-
-    // Comments
-    if(ent.comments?.length>0){
-      checkPage(10);
-      pdf.setFontSize(9);pdf.setFont(undefined,"bold");black();
-      pdf.text(`Commentaires (${ent.comments.length})`,M,y);y+=5;
-      pdf.setFont(undefined,"normal");pdf.setFontSize(8);
+    if(ent.comments?.length){
+      intertitre(`${tr("pdf.commentaires")} (${ent.comments.length})`);
       ent.comments.forEach(c=>{
-        checkPage(8);
-        muted();pdf.text(`${c.author||"?"} - ${fmtD(c.date)}`,M+2,y);y+=4;
-        black();const cl=wrapText(c.text,CW-8,8);
-        cl.forEach(line=>{checkPage(4);pdf.text(line,M+4,y);y+=3.5;});
-        y+=3;
+        paragraphe(`${c.author||"?"} - ${fmtD(c.date)}`,7.5,3.8,130);
+        paragraphe(c.text||"",8,3.8,40);
+        espace(1);
       });
     }
+    return {lignes,hauteur:Math.max(ry,basPhoto),basPhoto,photo,f};
+  };
 
-    addFooter(pageNum);
-  });
+  if(inclure("entitySheets")){
+    // En compact, une entité que le tableau de synthèse décrit entièrement n'a
+    // pas de fiche. Sans ce tableau, toutes en gardent une.
+    const aDuContenu=(e)=>Boolean(e.notes||e.metadata?.photo||e.comments?.length||metaDe(e).length
+      ||(e.description||"").length>COL_DESC||(e.label||"").length>COL_LABEL);
+    const retenues=compact&&inclure("summary")?entities.filter(aDuContenu):entities;
+    if(retenues.length){
+      // Une fiche plus haute que la place disponible se coupe forcément : on
+      // exige seulement que son début (bandeau, photo) tienne d'un bloc.
+      const requisPour=({hauteur,basPhoto},dispo)=>hauteur<=dispo?hauteur:Math.max(40,basPhoto);
+      // La première fiche est mesurée AVEC le bandeau de section (14 mm) : il
+      // restait sinon seul en bas de page.
+      const premiere=composerFiche(retenues[0]);
+      const requisPremiere=requisPour(premiere,BAS-M-14);
+      nouvelleSection(14+requisPremiere);inscrire(cleSection("entitySheets"));
+      bandeau(`${tr(cleSection("entitySheets")).toUpperCase()} (${retenues.length})`);
+      retenues.forEach((ent,i)=>{
+        const fiche=i?composerFiche(ent):premiere;
+        const {lignes,basPhoto,photo,f}=fiche;
+        if(i&&y+requisPour(fiche,BAS-M-4)>BAS){addPage();y+=4;}
+        if(photo){const w=photo.w*f;pdf.addImage(photo.data,"JPEG",W-M-w,y+6,w,photo.h*f);}
+        const page0=pageCourante(),fin=y+basPhoto;
+        lignes.forEach(({h,tracer})=>{if(y+h>BAS+3)addPage();tracer();y+=h;});
+        if(pageCourante()===page0)y=Math.max(y,fin);
+        y+=5;
+      });
+      const omises=entities.length-retenues.length;
+      if(omises){checkPage(6);pdf.setFontSize(8);muted();pdf.text(tr("rapports.fichesOmises",{n:omises}),M,y);y+=5;}
+    }
+  }
 
   // ═══ TABLEAU RECAPITULATIF DES LIENS ═══
-  if(links.length>0){
-    addPage();pageNum++;
-    pdf.setFillColor(88,166,255);pdf.rect(M,y,CW,8,"F");
-    pdf.setFontSize(12);pdf.setTextColor(255,255,255);pdf.setFont(undefined,"bold");
-    pdf.text(`TABLEAU DES LIENS (${links.length})`,M+3,y+6);y+=14;
+  if(inclure("linksTable")&&links.length>0){
+    nouvelleSection(40);inscrire(cleSection("linksTable"));
+    bandeau(`${tr(cleSection("linksTable")).toUpperCase()} (${links.length})`);
 
     // Table header
     pdf.setFillColor(30,40,55);pdf.rect(M,y-4,CW,6,"F");
@@ -309,7 +375,7 @@ export async function exporterPdf({ entities = [], links = [], stickers = [], ti
     pdf.setFont(undefined,"normal");
     links.forEach((lk,i)=>{
       checkPage(6);
-      if(i%2===0){pdf.setFillColor(22,27,34);pdf.rect(M,y-3.5,CW,5,"F");}
+      if(i%2===0){pdf.setFillColor(243,245,248);pdf.rect(M,y-3.5,CW,5,"F");}
       const fromEnt=entities.find(e=>e.id===lk.from);
       const toEnt=entities.find(e=>e.id===lk.to);
       const lt=LINK_TYPES.find(t=>t.id===lk.type)||LINK_TYPES[0];
@@ -321,32 +387,43 @@ export async function exporterPdf({ entities = [], links = [], stickers = [], ti
       muted();pdf.text((lt.icon+" "+lt.label).slice(0,20),M+50,y);
       black();pdf.text((toEnt?.label||"?").slice(0,25),M+90,y);
       setC(confCol);pdf.text(`${conf}%`,M+143,y);
-      muted();pdf.text((lk.label||"").slice(0,15),M+155,y);
+      muted();pdf.text((lk.label||"").slice(0,28),M+155,y);
       y+=5;
     });
-    addFooter(pageNum);
   }
 
   // ═══ TIMELINE ═══
-  if(timeline.length>0){
-    addPage();pageNum++;
-    pdf.setFillColor(88,166,255);pdf.rect(M,y,CW,8,"F");
-    pdf.setFontSize(12);pdf.setTextColor(255,255,255);pdf.setFont(undefined,"bold");
-    pdf.text(`TIMELINE (${Math.min(timeline.length,80)} derniers evenements)`,M+3,y+6);y+=14;
+  if(inclure("timeline")&&timeline.length>0){
+    nouvelleSection(40);inscrire(cleSection("timeline"));
+    bandeau(`${tr(cleSection("timeline")).toUpperCase()} (${Math.min(timeline.length,80)})`);
 
     pdf.setFont(undefined,"normal");
     timeline.slice(0,80).forEach((ev,i)=>{
       checkPage(6);
-      if(i%2===0){pdf.setFillColor(22,27,34);pdf.rect(M,y-3.5,CW,5,"F");}
+      if(i%2===0){pdf.setFillColor(243,245,248);pdf.rect(M,y-3.5,CW,5,"F");}
       pdf.setFontSize(7);
       muted();pdf.text(fmtD(ev.timestamp),M+2,y);
       black();pdf.text((ev.action||"-").slice(0,60),M+40,y);
       muted();pdf.text((ev.user||"-").slice(0,15),M+CW-20,y);
       y+=5;
     });
-    addFooter(pageNum);
   }
 
-  // Save
-  pdf.save(`${(caseInfo.title||"OSINTMapper").replace(/[^a-zA-Z0-9]/g,"_")}_${now.toISOString().slice(0,10)}.pdf`);
+  // Remplissage du sommaire : chaque ligne entière est un lien interne.
+  pdf.setPage(pageSommaire);y=M;
+  bandeau(tr("rapports.sommaire"));
+  sommaire.forEach(({cle,page,haut})=>{
+    pdf.setFontSize(11);black();pdf.text(tr(cle),M+2,y);
+    muted();pdf.text(String(page),W-M-2,y,{align:"right"});
+    pdf.setDrawColor(220,224,230);pdf.line(M,y+3,W-M,y+3);
+    pdf.link(M,y-5,CW,8,{pageNumber:page,top:haut});
+    y+=9;
+  });
+
+  // Pieds de page en dernier, sur TOUTES les pages : ils n'étaient posés qu'à la
+  // fin de chaque section, et les pages de débordement n'étaient pas comptées -
+  // les numéros imprimés étaient faux dès qu'un tableau dépassait une page.
+  for(let p=1;p<=pdf.getNumberOfPages();p++){pdf.setPage(p);pdf.setFont(undefined,"normal");addFooter(p);}
+
+  return pdf.output("blob");
 }

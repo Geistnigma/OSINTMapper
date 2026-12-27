@@ -80,6 +80,7 @@ export default function Room() {
       userName={user?.displayName || user?.username || 'User'}
       userRole={user?.role || 'ANALYST'}
       onQuit={() => navigate('/dashboard')}
+      onReports={(etat) => navigate(`/case/${caseId}/reports`, { state: { ...etat, retour: `/room/${caseId}` } })}
       collabMode={true}
     />
   );

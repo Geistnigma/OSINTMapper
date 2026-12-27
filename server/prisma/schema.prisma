@@ -45,6 +45,26 @@ model Case {
   uploads     Upload[]
   invites     Invite[]
   snapshots   CaseSnapshot[]
+  reports     Report[]
+}
+
+/// Rapport (PDF ou PNG) généré par le client et archivé côté serveur, dans
+/// <DATA_DIR>/reports/<caseId>/<id>.<ext>.
+/// La ligne est créée AVANT le dépôt du fichier : tant que `filePath` est nul,
+/// le dépôt n'a pas abouti et le rapport n'est pas listé.
+model Report {
+  id          String   @id @default(cuid())
+  caseId      String
+  title       String
+  config      String   // JSON : sections cochées, filtres, notes analyste
+  format      String   @default("PDF")  // PDF | PNG | HTML
+  fileSize    Int?
+  filePath    String?  // chemin relatif dans <DATA_DIR>/reports/<caseId>/
+  createdBy   String
+  createdAt   DateTime @default(now())
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  @@index([caseId, createdAt])
 }
 
 /**

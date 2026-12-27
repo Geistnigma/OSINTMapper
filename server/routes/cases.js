@@ -11,6 +11,7 @@ import { createInvite, verifyInvite, consumeInvite, revokeInvite } from '../serv
 import { issueTicket } from '../services/wsTicket.js';
 import { saveCaseFile, loadCaseFile, getCaseFileInfo, deleteCaseFile, getCaseFileBuffer, importCaseFile } from '../services/caseFile.js';
 import { createSnapshot, maybeAutoSnapshot, listSnapshots, restoreSnapshot, deleteSnapshots } from '../services/snapshots.js';
+import { deleteReports } from '../services/reports.js';
 import { buildArchive, archiveFilename } from '../services/archive.js';
 import { closeYjsRoom, reconnectYjsUser } from '../ws/yjs.js';
 import { expulserDeLaSalle } from '../ws/custom.js';
@@ -345,6 +346,8 @@ router.delete('/:id', requireCaseAccess, requireCaseRole('OWNER'), async (req, r
   // Les instantanés contiennent le graphe complet : une enquête supprimée ne
   // doit pas en laisser derrière elle, ni sur le disque ni en base.
   await deleteSnapshots(caseId);
+  // Même raison : un rapport reprend le graphe, les fiches et les notes.
+  await deleteReports(caseId);
   clearSessionKeys(caseId);
 
   // Les pièces jointes doivent partir avec l'enquête, sinon les images

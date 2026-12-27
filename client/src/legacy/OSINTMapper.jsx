@@ -11,7 +11,6 @@ import ReplayBar from "../components/ReplayBar.jsx";
 import { visibleAt, buildReplay } from "../lib/replay.js";
 import { apiDownload } from "../lib/api.js";
 import ToolbarMenu from "../components/ToolbarMenu.jsx";
-import { exporterPdf } from "../lib/exportPdf.js";
 import { PluginErrorBoundary } from "../plugins/core/ErrorBoundary.jsx";
 import { buildPluginContext } from "../plugins/core/context.js";
 
@@ -23,7 +22,7 @@ const pluginEngine = initPluginEngine();
 let runtimePluginsReady = false;
 
 // ============================================================================
-import { LINK_STRENGTHS, getStrengthFromConfidence } from "../lib/constants.jsx";
+import { LINK_STRENGTHS, STATUS_DOT, STATUS_ORDER, getStrengthFromConfidence } from "../lib/constants.jsx";
 import { useConstantes, libellePlugin, nomPlugin } from "../lib/constantesTraduites.js";
 import { useT, useLangue, getLocale, traduire, LANGUES } from "../i18n";
 
@@ -47,19 +46,6 @@ const linkPath = (x1, y1, x2, y2) => ({
   mx: (x1 + x2) / 2,
   my: (y1 + y2) / 2,
 });
-
-/** Ordre et libellés des statuts dans les menus (STATUS_DOT porte icône et couleur). */
-// Ordre des statuts. Le libellé vient du dictionnaire (`statut.<id>`) :
-// le garder ici en dur imposerait de le traduire deux fois.
-const STATUS_ORDER = ["confirmed", "unverified", "denied", "archived"];
-
-// `tone` : jeton du thème, résolu au rendu (cf. LINK_STRENGTHS).
-const STATUS_DOT = {
-  confirmed: { icon: "✓", tone: "success" },
-  unverified: { icon: "?", tone: "warning" },
-  denied: { icon: "✕", tone: "danger" },
-  archived: { icon: "◼", tone: "textMuted" },
-};
 
 // PHONE PREFIX → FLAG
 const PHONE_FLAGS={"+33":"🇫🇷","+1":"🇺🇸","+44":"🇬🇧","+49":"🇩🇪","+34":"🇪🇸","+39":"🇮🇹","+32":"🇧🇪","+41":"🇨🇭","+31":"🇳🇱","+351":"🇵🇹","+7":"🇷🇺","+86":"🇨🇳","+81":"🇯🇵","+82":"🇰🇷","+91":"🇮🇳","+55":"🇧🇷","+52":"🇲🇽","+61":"🇦🇺","+971":"🇦🇪","+966":"🇸🇦","+90":"🇹🇷","+48":"🇵🇱","+46":"🇸🇪","+47":"🇳🇴","+45":"🇩🇰","+358":"🇫🇮","+30":"🇬🇷","+420":"🇨🇿","+36":"🇭🇺","+40":"🇷🇴","+380":"🇺🇦","+212":"🇲🇦","+213":"🇩🇿","+216":"🇹🇳","+20":"🇪🇬","+27":"🇿🇦","+234":"🇳🇬","+254":"🇰🇪","+62":"🇮🇩","+66":"🇹🇭","+84":"🇻🇳","+63":"🇵🇭","+65":"🇸🇬","+60":"🇲🇾","+852":"🇭🇰","+886":"🇹🇼","+972":"🇮🇱","+98":"🇮🇷","+92":"🇵🇰","+880":"🇧🇩","+94":"🇱🇰","+353":"🇮🇪","+352":"🇱🇺","+377":"🇲🇨","+376":"🇦🇩"};
@@ -132,7 +118,7 @@ const POS_THROTTLE_MS = 50;
 
 // Tooltip component
 
-export default function OSINTMapper({ caseId: propCaseId, userName: propUserName, userRole: propUserRole, onQuit, collabMode: propCollabMode }) {
+export default function OSINTMapper({ caseId: propCaseId, userName: propUserName, userRole: propUserRole, onQuit, onReports, collabMode: propCollabMode }) {
   // Libellés d'entités et de liens dans la langue courante. `t` reste la
   // PALETTE dans tout ce fichier ; la traduction est `tr`.
   const { CATEGORIES, ALL_ITEMS, LINK_TYPES } = useConstantes();
@@ -373,6 +359,11 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
         // listait que les présents : un compte invité puis jamais revenu
         // restait inscrit sans aucun moyen de le retirer depuis l'interface.
         setMembres(Array.isArray(d?.collaborators)?d.collaborators:[]);
+        // La base fait foi pour le titre et la description. Ils restaient vides
+        // pour qui rejoint une salle déjà ouverte (seul le premier client lit
+        // le fichier) : l'interface montrait l'identifiant, et la sauvegarde
+        // suivante effaçait la description en base.
+        if(d?.title)setCaseInfo(ci=>({...ci,title:d.title,description:d.description||ci.description}));
         const reco=d?.settings?.plugins;
         if(!Array.isArray(reco)||!reco.length)return;
         const actives=pluginEngine.applyCaseDefaults(reco);
@@ -836,11 +827,16 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
   const saveTimerRef = useRef(null);
   const lastSaveHashRef = useRef("");
 
-  // Hash qui DOIT inclure metadata (photo, files, tags…) et notes/description :
-  // sinon un upload d'image/fichier ne déclenche jamais /save et disparaît au F5.
-  const stateHash = useMemo(()=>{
-    return `${entities.length}:${links.length}:${stickers.length}:${postits.length}:${timeline.length}:${entities.map(e=>e.id+"|"+e.x+"|"+e.y+"|"+e.label+"|"+(e.color||"")+"|"+(e.description||"")+"|"+(e.notes||"")+"|"+JSON.stringify(e.metadata||{})+"|"+JSON.stringify(e.comments||[])).join(";")}:${links.map(l=>l.id+"|"+l.type+"|"+l.label+"|"+(l.confidence??"")+"|"+(l.strength||"")).join(";")}:${JSON.stringify(caseInfo||{})}`;
-  },[entities,links,stickers,postits,timeline,caseInfo]);
+  // Révision de l'état : change à CHAQUE modification.
+  //
+  // C'était une empreinte de quelques champs (position, libellé, couleur, type
+  // de lien). Modifier une description, un statut, des notes ou une confiance
+  // ne la changeait donc pas : rien n'était sauvegardé avant la prochaine
+  // modification « visible », et la page Rapports, qui lit le fichier, aurait
+  // imprimé l'ancienne valeur. L'état étant immuable, un changement de
+  // référence suffit à détecter une modification.
+  const revisionRef = useRef(0);
+  const stateHash = useMemo(()=>String(++revisionRef.current),[entities,links,stickers,postits,timeline,caseInfo]);
 
   // Save function - HTTP POST to server
   const doSave = useCallback(()=>{
@@ -896,7 +892,7 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
     if(!collab.initialState)return;
     const s=collab.initialState;
     
-    if(s.caseInfo?.title){setCaseInfo(ci=>({...ci,...s.caseInfo}));setCaseCreated(true);}
+    if(s.caseInfo?.title){setCaseInfo(ci=>ci.title?{...s.caseInfo,...ci,description:ci.description||s.caseInfo.description||""}:{...ci,...s.caseInfo});setCaseCreated(true);}
     if(s.entities?.length||s.links?.length||s.stickers?.length||s.postits?.length){
       setEntities(s.entities||[]);setLinks(s.links||[]);setStickers(s.stickers||[]);setPostits(s.postits||[]);
       setCaseCreated(true);
@@ -1049,14 +1045,14 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
     }catch(e){alert(tr('graphe.export.impossible',{message:e.message}));}
   },[activeRoom,propCaseId,doSave,logAction]);
 
-  // === PDF EXPORT ===
-  // La mise en page vit dans lib/exportPdf.js : 300 lignes qui ne partageaient
-  // aucun état avec le graphe, et qu'on ne pouvait ni lire ni modifier sans
-  // traverser le monolithe.
-  const exportPDF = useCallback(
-    () => exporterPdf({ entities, links, stickers, timeline, caseInfo, canvasEl: canvasRef.current, theme: t, tr }),
-    [entities, links, stickers, timeline, caseInfo, t, tr],
-  );
+  // === RAPPORTS ===
+  // La page Rapports relit le fichier SAUVEGARDÉ : on force l'écriture avant de
+  // quitter le graphe, comme pour l'archive. L'anonymisation de la capture est
+  // transmise, sinon elle serait perdue en changeant d'écran.
+  const ouvrirRapports = useCallback(async()=>{
+    await doSave();
+    onReports?.({ anonymiser: !showLabels });
+  },[doSave,onReports,showLabels]);
 
   // L'import remplaçait l'état local sans jamais toucher au doc : en
   // collaboratif, les autres ne voyaient rien arriver et le doc conservait
@@ -1155,7 +1151,7 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
         <div style={{width:48,height:48,borderRadius:"50%",border:`3px solid ${t.accent}`,borderTopColor:"transparent",margin:"0 auto 20px",animation:"spin 1s linear infinite"}}/>
         <h2 style={{fontSize:18,fontWeight:700,margin:"0 0 8px"}}>{tr('collab.attenteApprobation')}</h2>
         <p style={{color:t.textMuted,fontSize:13}}>{tr('collab.attenteAide')}</p>
-        <p style={{color:t.textMuted,fontSize:11,marginTop:12}}>{tr('graphe.salle')}<b>{activeRoom}</b></p>
+        <p style={{color:t.textMuted,fontSize:11,marginTop:12}}>{tr('graphe.salle')}<b>{caseInfo.title||activeRoom}</b></p>
         <button onClick={()=>{clearSession();}} style={{marginTop:20,padding:"8px 20px",background:t.surfaceAlt,border:`1px solid ${t.border}`,borderRadius:8,color:t.textMuted,fontSize:12,cursor:"pointer"}}>{tr('commun.annuler')}</button>
       </div>
     </div>
@@ -1186,7 +1182,7 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
       {/* LEFT PANEL */}
       <div style={{width:leftCollapsed?48:280,minWidth:leftCollapsed?48:280,height:"100vh",background:t.surface,borderRight:`1px solid ${t.border}`,display:"flex",flexDirection:"column",transition:"all 0.25s",overflow:"hidden",zIndex:10}}>
         <div style={{padding:leftCollapsed?"14px 8px":"14px 16px",borderBottom:`1px solid ${t.border}`,display:"flex",alignItems:"center",justifyContent:leftCollapsed?"center":"space-between",minHeight:56}}>
-          {!leftCollapsed&&<div style={{display:"flex",alignItems:"center",gap:10}}><div><div style={{fontSize:14,fontWeight:700}}>OSINT<span style={{color:t.accent}}>Mapper</span> <span style={{fontSize:9,color:t.textMuted,fontWeight:400}}>v0.1</span></div><div style={{fontSize:10,color:t.textMuted}}>{caseInfo.title}{isViewer&&<span style={{marginLeft:6,padding:"1px 6px",borderRadius:4,background:t.warning+"20",color:t.warning,fontSize:9,fontWeight:700}}>👁️ LECTURE SEULE</span>}</div><div style={{fontSize:10,color:saveStatus==="error"?"#ef4444":saveStatus==="saving"?"#f59e0b":saveStatus==="saved"?"#10b981":collab.connected?"#10b981":t.textMuted,display:"flex",alignItems:"center",gap:4,marginTop:2}}>{saveStatus==="saving"?<><svg width="10" height="10" viewBox="0 0 24 24" style={{animation:"spin 1s linear infinite"}}><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="3" strokeDasharray="30 70" strokeLinecap="round"/></svg> {tr('graphe.etat.sauvegardeEnCours')}</>:saveStatus==="saved"?<><div style={{width:5,height:5,borderRadius:3,background:t.success}}/>✓ {tr('graphe.etat.sauvegarde')}</>:saveStatus==="error"?<><div style={{width:5,height:5,borderRadius:3,background:t.danger}}/>⚠ {tr('graphe.etat.erreurSauvegarde')}</>:<><div style={{width:5,height:5,borderRadius:3,background:!activeRoom?t.textMuted:(lobbyMode==="collab"&&!collab.connected)?"#ef4444":t.success}}/>{!activeRoom?tr('graphe.etat.deconnecte'):lobbyMode==="collab"?(collab.connected?(isViewer?tr('graphe.etat.lectureSeuleSalle',{nom:lobbyRoom}):tr('graphe.etat.salle',{nom:lobbyRoom})):tr('graphe.etat.reconnexion')):isViewer?tr('graphe.lectureSeule'):tr('graphe.etat.sauvegardeAuto')}</>}{lobbyMode==="collab"&&collabList.length>0&&` · ${tr('graphe.etat.autres',{n:collabList.length})}`}</div></div></div>}
+          {!leftCollapsed&&<div style={{display:"flex",alignItems:"center",gap:10}}><div><div style={{fontSize:14,fontWeight:700}}>OSINT<span style={{color:t.accent}}>Mapper</span> <span style={{fontSize:9,color:t.textMuted,fontWeight:400}}>v0.1</span></div><div style={{fontSize:10,color:t.textMuted}}>{caseInfo.title}{isViewer&&<span style={{marginLeft:6,padding:"1px 6px",borderRadius:4,background:t.warning+"20",color:t.warning,fontSize:9,fontWeight:700}}>👁️ LECTURE SEULE</span>}</div><div style={{fontSize:10,color:saveStatus==="error"?"#ef4444":saveStatus==="saving"?"#f59e0b":saveStatus==="saved"?"#10b981":collab.connected?"#10b981":t.textMuted,display:"flex",alignItems:"center",gap:4,marginTop:2}}>{saveStatus==="saving"?<><svg width="10" height="10" viewBox="0 0 24 24" style={{animation:"spin 1s linear infinite"}}><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="3" strokeDasharray="30 70" strokeLinecap="round"/></svg> {tr('graphe.etat.sauvegardeEnCours')}</>:saveStatus==="saved"?<><div style={{width:5,height:5,borderRadius:3,background:t.success}}/>✓ {tr('graphe.etat.sauvegarde')}</>:saveStatus==="error"?<><div style={{width:5,height:5,borderRadius:3,background:t.danger}}/>⚠ {tr('graphe.etat.erreurSauvegarde')}</>:<><div style={{width:5,height:5,borderRadius:3,background:!activeRoom?t.textMuted:(lobbyMode==="collab"&&!collab.connected)?"#ef4444":t.success}}/>{!activeRoom?tr('graphe.etat.deconnecte'):lobbyMode==="collab"?(collab.connected?(isViewer?tr('graphe.etat.lectureSeuleSalle',{nom:caseInfo.title||lobbyRoom}):tr('graphe.etat.salle',{nom:caseInfo.title||lobbyRoom})):tr('graphe.etat.reconnexion')):isViewer?tr('graphe.lectureSeule'):tr('graphe.etat.sauvegardeAuto')}</>}{lobbyMode==="collab"&&collabList.length>0&&` · ${tr('graphe.etat.autres',{n:collabList.length})}`}</div></div></div>}
           <button onClick={()=>setLeftCollapsed(!leftCollapsed)} style={sBtn(t)}>{leftCollapsed?"→":"←"}</button>
         </div>
         {!leftCollapsed&&<>
@@ -1334,7 +1330,7 @@ export default function OSINTMapper({ caseId: propCaseId, userName: propUserName
                     const {debut,etapes}=buildReplay(grapheComplet);
                     return etapes.length?debut:0;   // 0 : rejeu impossible, la barre l'explique
                   }) },
-                !isViewer && { id:'pdf', section:tr('menu.section.export'), icon:'📄', label:tr('menu.rapportPdf'), onClick:exportPDF },
+                !isViewer && { id:'pdf', section:tr('menu.section.export'), icon:'📄', label:tr('menu.rapportPdf'), onClick:ouvrirRapports },
                 !isViewer && { id:'json', icon:'📦', label:tr('menu.donneesJson'), hint:tr('menu.hint.json'), onClick:exportJSON },
                 !isViewer && { id:'archive', icon:'🗄️', label:tr('menu.archiveComplete'), hint:tr('menu.hint.archive'), onClick:exportArchive },
                 // Action destructrice : dernière catégorie, en rouge - elle

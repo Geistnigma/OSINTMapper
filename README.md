@@ -41,7 +41,7 @@ OSINTMapper permet aux analystes OSINT de **visualiser et relier** des entités 
 - **Collaboration temps réel** - Chaque enquête est une salle pouvant accueillir plusieurs analystes en direct
 - **Frise chronologique et rejeu** - Rejouez la construction du graphe étape par étape (alpha)
 - **Historique de versions** - Points de restauration automatiques et manuels, côté serveur
-- **Export PDF** - Rapport complet : graphe, fiches entités, tableau des liens, chronologie
+- **Rapports** - PDF configurable (sections, filtres, notes de l'analyste, sommaire cliquable) avec aperçu avant téléchargement, export HTML interactif consultable hors ligne, export PNG du graphe et historique des rapports générés
 - **Pièces jointes** - Possibilité de joindre des fichiers, stockés en local sur le serveur
 - **Chiffrement** - AES-256-GCM par enquête (optionnel)
 

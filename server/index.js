@@ -15,6 +15,7 @@ import authRoutes from './routes/auth.js';
 import usersRoutes from './routes/users.js';
 import casesRoutes from './routes/cases.js';
 import pluginsRoutes from './routes/plugins.js';
+import reportsRoutes from './routes/reports.js';
 import { setupCustomWs } from './ws/custom.js';
 import { getRoomStats } from './ws/custom.js';
 import { setupYjsWs, getYjsStats } from './ws/yjs.js';
@@ -76,8 +77,9 @@ app.use(helmet({
       'img-src': ["'self'", 'data:', 'blob:', ...TILE_HOSTS],
       'font-src': ["'self'", 'data:'],
       'connect-src': ["'self'", ...wsSelf],
-      // Street View du plugin carte.
-      'frame-src': ['https://maps.google.com'],
+      // Street View du plugin carte ; blob: pour l'aperçu PDF des rapports. Un
+      // document blob: hérite de cette CSP, il n'ouvre donc aucun accès réseau.
+      'frame-src': ['https://maps.google.com', 'blob:'],
       'worker-src': ["'self'", 'blob:'],
       'object-src': ["'none'"],
       'base-uri': ["'self'"],
@@ -147,6 +149,7 @@ app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/cases', casesRoutes);
+app.use('/api/cases', reportsRoutes);
 app.use('/api/plugins', pluginsRoutes);
 
 // Compat: /api/save/:caseId - redirects to new save route

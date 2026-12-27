@@ -55,6 +55,7 @@ L'installateur place la base SQLite **à l'intérieur** du dossier de données :
 <DATA_DIR>/cases/             fichiers de graphe
 <DATA_DIR>/uploads/           pièces jointes
 <DATA_DIR>/snapshots/         points de restauration
+<DATA_DIR>/reports/           rapports PDF, HTML et PNG générés
 <DATA_DIR>/plugins/           plugins déposés à l'exécution
 ```
 
@@ -183,7 +184,8 @@ server {
     # Les pièces jointes transitent en base64 : une image de 10 Mo pèse ~13,4 Mo
     # dans le corps de la requête. Sans cette ligne, nginx coupe à 1 Mo (défaut)
     # et tout envoi d'image un peu lourde échoue en 413.
-    client_max_body_size 15m;
+    # Les rapports PDF/HTML/PNG montent jusqu'à 50 Mo (plus l'enveloppe multipart).
+    client_max_body_size 55m;
 
     # Bornes posées EN AMONT du process Node. Express parse la chaîne de requête
     # tout en haut de sa pile de routage : avant le limiteur applicatif (600

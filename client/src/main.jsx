@@ -10,6 +10,7 @@ import Dashboard from './pages/Dashboard';
 import Graph from './pages/Graph';
 import Room from './pages/Room';
 import Admin from './pages/Admin';
+import Reports from './pages/Reports';
 
 // Auth guard component
 function ProtectedRoute({ children }) {
@@ -45,6 +46,7 @@ function App() {
       {/* Protected */}
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/case/:id" element={<ProtectedRoute><Graph /></ProtectedRoute>} />
+      <Route path="/case/:id/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
       <Route path="/room/:id" element={<ProtectedRoute><Room /></ProtectedRoute>} />
       <Route path="/admin" element={<AdminRoute><Admin /></AdminRoute>} />
 

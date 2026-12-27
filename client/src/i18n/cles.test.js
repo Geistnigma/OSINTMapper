@@ -85,6 +85,7 @@ describe('familles de clés construites à l\'exécution', () => {
   // toutes leurs valeurs possibles - une valeur ajoutée au code sans sa
   // traduction fait échouer le test.
   const familles = {
+    'rapports.section.': ['couverture', 'captureGraphe', 'resume', 'fichesEntites', 'tableauLiens', 'timeline'],
     'statut.': ['confirmed', 'unverified', 'denied', 'archived'],
     'sticker.': ['thumbsup', 'thumbsdown', 'question', 'exclamation', 'warning', 'check', 'cross',
                  'star', 'fire', 'eye', 'lock', 'flag', 'target', 'clock2', 'skull', 'money'],
