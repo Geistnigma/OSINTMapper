@@ -36,7 +36,7 @@ OSINTMapper permet aux analystes OSINT de **visualiser et relier** des entités 
 ## ✨ Fonctionnalités
 
 - **Graphe interactif** - Glisser-déposer, zoom, panoramique, sélection multiple
-- **18 catégories d'entités, 105 sous-types** - Personnes, emails, téléphones, réseaux sociaux, IPs, crypto, véhicules, documents...
+- **18 catégories d'entités, 106 sous-types** - Personnes, emails, téléphones, réseaux sociaux, IPs, crypto, véhicules, documents...
 - **Liens typés** - 10 types de relations, avec un niveau de confiance.
 - **Collaboration temps réel** - Chaque enquête est une salle pouvant accueillir plusieurs analystes en direct
 - **Frise chronologique et rejeu** - Rejouez la construction du graphe étape par étape (alpha)
@@ -180,7 +180,7 @@ npm run dev                      # API (4444, --watch) + client Vite (5173)
 | 🏢 Organisation | Entreprise, ONG, Gouvernement |
 | 🔗 Domaine / URL | Site web, .onion |
 | 🚗 Véhicule | Voiture, Moto, Bateau, Aéronef |
-| ₿ Wallet Crypto | BTC, ETH, SOL, XMR... |
+| ₿ Wallet Crypto | BTC, ETH, SOL, XMR, XNO... |
 | 📄 Document | Pièce d'identité, Facture, Contrat |
 | 📅 Événement | Incident, Transaction, Voyage |
 | 🎬 Média | Image, Vidéo, Audio |
